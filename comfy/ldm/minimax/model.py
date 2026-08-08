@@ -168,7 +168,10 @@ class Attention(nn.Module):
         q = q.transpose(0, 1).unsqueeze(0)
         k = k.transpose(0, 1).unsqueeze(0)
         v = v.transpose(0, 1).unsqueeze(0)
+        amd_arch = None
         if comfy.model_management.is_amd():
+            amd_arch = torch.cuda.get_device_properties(q.device).gcnArchName.split(":")[0]
+        if amd_arch == "gfx1151":
             q, k, v = (x.contiguous() for x in (q, k, v))
         out = optimized_attention(q, k, v, self.heads, mask=None, skip_reshape=True, transformer_options=transformer_options)
         return self.out_proj(out.squeeze(0))

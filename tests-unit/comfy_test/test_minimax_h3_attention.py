@@ -4,7 +4,7 @@ import comfy.ldm.minimax.model as minimax_model
 import comfy.ops
 
 
-def test_h3_attention_makes_qkv_contiguous_only_on_amd(monkeypatch):
+def test_h3_attention_makes_qkv_contiguous_only_on_gfx1151(monkeypatch):
     attention = minimax_model.Attention(
         hidden=8,
         heads=2,
@@ -23,11 +23,13 @@ def test_h3_attention_makes_qkv_contiguous_only_on_amd(monkeypatch):
 
     monkeypatch.setattr(minimax_model, "optimized_attention", capture_attention)
 
-    monkeypatch.setattr(minimax_model.comfy.model_management, "is_amd", lambda: False)
-    non_amd_output = attention(x)
-
     monkeypatch.setattr(minimax_model.comfy.model_management, "is_amd", lambda: True)
-    amd_output = attention(x)
+    properties = type("Props", (), {"gcnArchName": "gfx1100"})()
+    monkeypatch.setattr(minimax_model.torch.cuda, "get_device_properties", lambda device: properties)
+    gfx1100_output = attention(x)
+
+    properties.gcnArchName = "gfx1151"
+    gfx1151_output = attention(x)
 
     assert layouts == [(False, False, False), (True, True, True)]
-    torch.testing.assert_close(amd_output, non_amd_output)
+    torch.testing.assert_close(gfx1151_output, gfx1100_output)
