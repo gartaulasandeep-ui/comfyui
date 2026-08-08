@@ -191,6 +191,14 @@ def is_wsl():
         return True
     return False
 
+_WSL_SOFT_EMPTY_CACHE_SKIP_LOGGED = False
+
+def wsl_skip_nonforced_soft_empty_cache():
+    return is_wsl() and os.getenv("COMFYUI_WSL_SOFT_EMPTY_CACHE", "0") != "1"
+
+def wsl_skip_model_load_synchronize():
+    return is_wsl() and os.getenv("COMFYUI_WSL_MODEL_LOAD_SYNCHRONIZE", "0") != "1"
+
 def get_torch_device():
     global directml_enabled
     global cpu_state
@@ -993,7 +1001,14 @@ def load_models_gpu(models, memory_required=0, force_patch_weights=False, minimu
         if vram_set_state == VRAMState.NO_VRAM:
             lowvram_model_memory = 0.1
 
+        model_name = model.model.__class__.__name__ if hasattr(model, "model") else model.__class__.__name__
+        logging.info(
+            f"Loading model {model_name} start: device={torch_dev} "
+            f"vram_state={vram_set_state.name} lowvram_model_memory={lowvram_model_memory} "
+            f"force_full_load={force_full_load} force_patch_weights={force_patch_weights}"
+        )
         loaded_model.model_load(lowvram_model_memory, force_patch_weights=force_patch_weights)
+        logging.info(f"Loading model {model_name} complete")
         vram_used = 0 if is_device_cpu(torch_dev) else loaded_model.model_loaded_memory()
         ram_used = model.loaded_ram_size() if model.is_dynamic() else loaded_model.model_memory() - vram_used
         detail("Model loaded: patcher=%s model=%s ram_mb=%.1f vram_mb=%.1f", model.__class__.__name__, model.model.__class__.__name__, ram_used / (1024 ** 2), vram_used / (1024 ** 2))
@@ -2036,6 +2051,12 @@ def soft_empty_cache(force=False):
     elif is_mlu():
         torch.mlu.empty_cache()
     elif torch.cuda.is_available():
+        if wsl_skip_nonforced_soft_empty_cache() and not force:
+            global _WSL_SOFT_EMPTY_CACHE_SKIP_LOGGED
+            if not _WSL_SOFT_EMPTY_CACHE_SKIP_LOGGED:
+                logging.info("Skipping non-forced CUDA soft_empty_cache on WSL; set COMFYUI_WSL_SOFT_EMPTY_CACHE=1 to re-enable.")
+                _WSL_SOFT_EMPTY_CACHE_SKIP_LOGGED = True
+            return
         torch.cuda.synchronize()
         torch.cuda.empty_cache()
         torch.cuda.ipc_collect()
