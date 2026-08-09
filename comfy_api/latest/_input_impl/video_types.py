@@ -490,28 +490,66 @@ class VideoFromFile(VideoInput):
                     bit_depth = source_bit_depth
                 return self._save_transcoded(container, path, format=format, codec=codec, metadata=metadata, bit_depth=bit_depth, crf=crf)
 
-            streams = container.streams
-
             open_kwargs = get_open_write_kwargs(path, container_format, format)
-            with av.open(path, **open_kwargs) as output_container:
-                # Add metadata before writing any streams
-                write_output_metadata(container, output_container, metadata)
+            if self._save_remuxed(container, path, open_kwargs, metadata):
+                return
 
-                # Add streams to the new container. Streams with no codec context cannot be used as an output template.
-                stream_map = {}
-                for stream in streams:
-                    if isinstance(stream, (av.VideoStream, av.AudioStream, SubtitleStream)):
-                        if stream.codec_context is None:
-                            logging.warning("Skipping %s stream %d with unsupported codec", stream.type, stream.index)
-                            continue
+            if video_stream is None:
+                raise ValueError(
+                    f"Cannot store the audio of '{self.__file}' in this container, and there is no video "
+                    "stream to re-encode it alongside."
+                )
+            if bit_depth is None:
+                bit_depth = source_bit_depth
+            if isinstance(path, io.BytesIO):
+                path.seek(0)
+                path.truncate()
+            return self._save_transcoded(container, path, format=format, codec=codec, metadata=metadata, bit_depth=bit_depth, crf=crf)
+
+    def _save_remuxed(
+        self,
+        container: InputContainer,
+        path: str | io.BytesIO,
+        open_kwargs: dict,
+        metadata: dict | None,
+    ) -> bool:
+        streams = container.streams
+        with av.open(path, **open_kwargs) as output_container:
+            # Add metadata before writing any streams
+            write_output_metadata(container, output_container, metadata)
+
+            # Add streams to the new container. Streams with no codec context cannot be used as an output template.
+            stream_map = {}
+            for stream in streams:
+                if isinstance(stream, (av.VideoStream, av.AudioStream, SubtitleStream)):
+                    if stream.codec_context is None:
+                        logging.warning("Skipping %s stream %d with unsupported codec", stream.type, stream.index)
+                        continue
+                    try:
                         out_stream = output_container.add_stream_from_template(template=stream, opaque=True)
-                        stream_map[stream] = out_stream
+                    except ValueError:
+                        codec_name = stream.codec_context.name
+                        format_name = output_container.format.name
+                        if isinstance(stream, SubtitleStream):
+                            logging.warning(
+                                "Dropping %s subtitle stream %d: the %s container cannot store it.",
+                                codec_name, stream.index, format_name,
+                            )
+                            continue
+                        logging.warning(
+                            "The %s container cannot store %s, so the whole file is being re-encoded to H.264/AAC. "
+                            "Any additional audio or subtitle streams will be dropped.",
+                            format_name, codec_name,
+                        )
+                        return False
+                    stream_map[stream] = out_stream
 
-                # Write packets to the new container
-                for packet in container.demux():
-                    if packet.stream in stream_map and packet.dts is not None:
-                        packet.stream = stream_map[packet.stream]
-                        output_container.mux(packet)
+            # Write packets to the new container
+            for packet in container.demux():
+                if packet.stream in stream_map and packet.dts is not None:
+                    packet.stream = stream_map[packet.stream]
+                    output_container.mux(packet)
+        return True
 
     def _save_transcoded(
         self,
