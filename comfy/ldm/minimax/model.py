@@ -168,13 +168,23 @@ class Attention(nn.Module):
         q = q.transpose(0, 1).unsqueeze(0)
         k = k.transpose(0, 1).unsqueeze(0)
         v = v.transpose(0, 1).unsqueeze(0)
-        amd_arch = None
-        if comfy.model_management.is_amd():
-            amd_arch = torch.cuda.get_device_properties(q.device).gcnArchName.split(":")[0]
-        if amd_arch == "gfx1151":
-            q, k, v = (x.contiguous() for x in (q, k, v))
+        q, k, v = _contiguous_qkv_for_gfx1151(q, k, v)
         out = optimized_attention(q, k, v, self.heads, mask=None, skip_reshape=True, transformer_options=transformer_options)
         return self.out_proj(out.squeeze(0))
+
+
+def _contiguous_qkv_for_gfx1151(q, k, v):
+    if not comfy.model_management.is_amd() or q.shape[-2] < 5000 or q.shape[-1] != 128:
+        return q, k, v
+    if all(x.is_contiguous() for x in (q, k, v)):
+        return q, k, v
+    try:
+        arch = torch.cuda.get_device_properties(q.device).gcnArchName.split(":", 1)[0]
+    except Exception:
+        return q, k, v
+    if arch != "gfx1151":
+        return q, k, v
+    return tuple(x.contiguous() for x in (q, k, v))
 
 
 class MLP(nn.Module):
