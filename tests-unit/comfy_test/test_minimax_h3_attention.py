@@ -22,6 +22,7 @@ def test_h3_attention_makes_large_qkv_contiguous_only_on_gfx1151(monkeypatch):
         return q.transpose(1, 2).reshape(1, q.shape[2], heads * q.shape[3])
 
     monkeypatch.setattr(minimax_model, "optimized_attention", capture_attention)
+    monkeypatch.setattr(minimax_model.comfy.model_management, "is_amd", lambda: True)
 
     arch = ["gfx1100"]
     monkeypatch.setattr(minimax_model, "_amd_arch", lambda device: arch[0])
