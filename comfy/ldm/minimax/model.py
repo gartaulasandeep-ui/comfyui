@@ -189,10 +189,14 @@ def _contiguous_qkv_for_gfx1151(q, k, v):
 def _amd_arch(device):
     if device.type != "cuda":
         return None
-    key = (device.type, device.index)
+    index = device.index if device.index is not None else torch.cuda.current_device()
+    key = (device.type, index)
     if key in _AMD_ARCH_CACHE:
         return _AMD_ARCH_CACHE[key]
-    arch_name = torch.cuda.get_device_properties(device).gcnArchName
+    if index < 0 or index >= torch.cuda.device_count():
+        _AMD_ARCH_CACHE[key] = None
+        return None
+    arch_name = torch.cuda.get_device_properties(index).gcnArchName
     arch = arch_name.split(":", 1)[0]
     _AMD_ARCH_CACHE[key] = arch
     return arch

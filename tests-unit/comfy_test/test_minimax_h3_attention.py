@@ -75,10 +75,11 @@ def test_h3_qkv_contiguous_gate_accepts_5000_boundary(monkeypatch):
 def test_h3_amd_arch_is_device_aware_cached(monkeypatch):
     minimax_model._AMD_ARCH_CACHE.clear()
     calls = []
+    monkeypatch.setattr(minimax_model.torch.cuda, "device_count", lambda: 2)
 
     def get_properties(device):
         calls.append(device)
-        return type("Props", (), {"gcnArchName": f"gfx115{device.index + 1}:sramecc+:xnack-"})()
+        return type("Props", (), {"gcnArchName": f"gfx115{device + 1}:sramecc+:xnack-"})()
 
     monkeypatch.setattr(minimax_model.torch.cuda, "get_device_properties", get_properties)
 
@@ -88,24 +89,34 @@ def test_h3_amd_arch_is_device_aware_cached(monkeypatch):
     assert minimax_model._amd_arch(torch.device("cuda:0")) == "gfx1151"
     assert minimax_model._amd_arch(torch.device("cuda:1")) == "gfx1152"
     assert minimax_model._amd_arch(torch.device("cuda:1")) == "gfx1152"
-    assert calls == [torch.device("cuda:0"), torch.device("cuda:1")]
+    assert calls == [0, 1]
 
     minimax_model._AMD_ARCH_CACHE.clear()
 
 
-def test_h3_amd_arch_propagates_cuda_probe_errors(monkeypatch):
+def test_h3_amd_arch_caches_invalid_device_miss(monkeypatch):
     minimax_model._AMD_ARCH_CACHE.clear()
-    monkeypatch.setattr(
-        minimax_model.torch.cuda,
-        "get_device_properties",
-        lambda device: (_ for _ in ()).throw(RuntimeError("probe failed")),
-    )
+    calls = []
+    monkeypatch.setattr(minimax_model.torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(minimax_model.torch.cuda, "get_device_properties", lambda device: calls.append(device))
+
+    assert minimax_model._amd_arch(torch.device("cuda:1")) is None
+    assert minimax_model._amd_arch(torch.device("cuda:1")) is None
+    assert calls == []
+    assert minimax_model._AMD_ARCH_CACHE == {("cuda", 1): None}
+
+    minimax_model._AMD_ARCH_CACHE.clear()
+
+
+def test_h3_amd_arch_propagates_property_errors(monkeypatch):
+    minimax_model._AMD_ARCH_CACHE.clear()
+    monkeypatch.setattr(minimax_model.torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(minimax_model.torch.cuda, "get_device_properties", lambda device: (_ for _ in ()).throw(RuntimeError("probe failed")))
 
     try:
         minimax_model._amd_arch(torch.device("cuda:0"))
     except RuntimeError as error:
         assert str(error) == "probe failed"
     else:
-        raise AssertionError("CUDA probe error was silently ignored")
-
+        raise AssertionError("CUDA property error was silently ignored")
     assert minimax_model._AMD_ARCH_CACHE == {}
