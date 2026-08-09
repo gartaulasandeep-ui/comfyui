@@ -27,6 +27,8 @@ import comfy.patcher_extension
 import comfy.quant_ops
 from comfy.ldm.modules.attention import optimized_attention
 
+_AMD_ARCH_CACHE = {}
+
 FRAME_PER_TOKEN = (1, 4, 4, 4, 4)
 FRAME_RESCALE = 5.0 / 3.0
 VISUAL_COND_TIMESTEP = 0.999
@@ -178,13 +180,24 @@ def _contiguous_qkv_for_gfx1151(q, k, v):
         return q, k, v
     if all(x.is_contiguous() for x in (q, k, v)):
         return q, k, v
-    try:
-        arch = torch.cuda.get_device_properties(q.device).gcnArchName.split(":", 1)[0]
-    except Exception:
-        return q, k, v
+    arch = _amd_arch(q.device)
     if arch != "gfx1151":
         return q, k, v
     return tuple(x.contiguous() for x in (q, k, v))
+
+
+def _amd_arch(device):
+    if device.type != "cuda":
+        return None
+    key = (device.type, device.index)
+    if key in _AMD_ARCH_CACHE:
+        return _AMD_ARCH_CACHE[key]
+    try:
+        arch = torch.cuda.get_device_properties(device).gcnArchName.split(":", 1)[0]
+    except Exception:
+        arch = None
+    _AMD_ARCH_CACHE[key] = arch
+    return arch
 
 
 class MLP(nn.Module):
