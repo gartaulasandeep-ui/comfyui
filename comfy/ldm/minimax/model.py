@@ -192,10 +192,8 @@ def _amd_arch(device):
     key = (device.type, device.index)
     if key in _AMD_ARCH_CACHE:
         return _AMD_ARCH_CACHE[key]
-    try:
-        arch = torch.cuda.get_device_properties(device).gcnArchName.split(":", 1)[0]
-    except Exception:
-        arch = None
+    arch_name = torch.cuda.get_device_properties(device).gcnArchName
+    arch = arch_name.split(":", 1)[0]
     _AMD_ARCH_CACHE[key] = arch
     return arch
 

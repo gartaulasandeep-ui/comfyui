@@ -44,7 +44,7 @@ def make_qkv(seq=5000, dim=128, contiguous=False):
 def test_h3_qkv_contiguous_gate_rejects_unvalidated_inputs(monkeypatch):
     cases = [
         (False, make_qkv()),
-        (True, make_qkv(seq=4096)),
+        (True, make_qkv(seq=4999)),
         (True, make_qkv(dim=64)),
         (True, make_qkv(contiguous=True)),
     ]
@@ -58,15 +58,26 @@ def test_h3_qkv_contiguous_gate_rejects_unvalidated_inputs(monkeypatch):
         assert all(output is original for output, original in zip(outputs, inputs))
 
 
-def test_h3_amd_arch_is_device_aware_cached_and_fails_closed(monkeypatch):
+def test_h3_qkv_contiguous_gate_accepts_5000_boundary(monkeypatch):
+    monkeypatch.setattr(minimax_model.comfy.model_management, "is_amd", lambda: True)
+    arch_calls = []
+    monkeypatch.setattr(minimax_model, "_amd_arch", lambda device: arch_calls.append(device) or "gfx1151")
+    inputs = make_qkv(seq=5000)
+
+    outputs = minimax_model._contiguous_qkv_for_gfx1151(*inputs)
+
+    assert arch_calls == [inputs[0].device]
+    assert all(output is not original for output, original in zip(outputs, inputs))
+    assert all(output.is_contiguous() for output in outputs)
+
+
+def test_h3_amd_arch_is_device_aware_cached(monkeypatch):
     minimax_model._AMD_ARCH_CACHE.clear()
     calls = []
 
     def get_properties(device):
         calls.append(device)
-        if device.index == 1:
-            raise RuntimeError("probe failed")
-        return type("Props", (), {"gcnArchName": "gfx1151:sramecc+:xnack-"})()
+        return type("Props", (), {"gcnArchName": f"gfx115{device.index + 1}:sramecc+:xnack-"})()
 
     monkeypatch.setattr(minimax_model.torch.cuda, "get_device_properties", get_properties)
 
@@ -74,8 +85,26 @@ def test_h3_amd_arch_is_device_aware_cached_and_fails_closed(monkeypatch):
     assert calls == []
     assert minimax_model._amd_arch(torch.device("cuda:0")) == "gfx1151"
     assert minimax_model._amd_arch(torch.device("cuda:0")) == "gfx1151"
-    assert minimax_model._amd_arch(torch.device("cuda:1")) is None
-    assert minimax_model._amd_arch(torch.device("cuda:1")) is None
+    assert minimax_model._amd_arch(torch.device("cuda:1")) == "gfx1152"
+    assert minimax_model._amd_arch(torch.device("cuda:1")) == "gfx1152"
     assert calls == [torch.device("cuda:0"), torch.device("cuda:1")]
 
     minimax_model._AMD_ARCH_CACHE.clear()
+
+
+def test_h3_amd_arch_propagates_cuda_probe_errors(monkeypatch):
+    minimax_model._AMD_ARCH_CACHE.clear()
+    monkeypatch.setattr(
+        minimax_model.torch.cuda,
+        "get_device_properties",
+        lambda device: (_ for _ in ()).throw(RuntimeError("probe failed")),
+    )
+
+    try:
+        minimax_model._amd_arch(torch.device("cuda:0"))
+    except RuntimeError as error:
+        assert str(error) == "probe failed"
+    else:
+        raise AssertionError("CUDA probe error was silently ignored")
+
+    assert minimax_model._AMD_ARCH_CACHE == {}
